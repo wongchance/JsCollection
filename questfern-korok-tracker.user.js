@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         QuestFern 呀哈哈收集记录器
 // @namespace    https://questfern.com/
-// @version      2.0.2
-// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间，支持导出/导入 JSON 跨设备迁移。
+// @version      2.1.0
+// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间，支持导出/导入 JSON，并可从 GitHub 检查更新后合并导入。
 // @author       WorkBuddy
 // @match        https://questfern.com/*/totk/guides/korok-seeds/*
 // @match        https://questfern.com/totk/guides/korok-seeds/*
@@ -22,6 +22,10 @@
   const APP = 'qf-korok-tracker';
   const VERSION = 2;
   const MAX_RECENT = 8;
+  // 远程记录：与脚本同目录的 korok-records-baseline.json（GitHub raw）
+  const REMOTE_JSON_URL = 'https://raw.githubusercontent.com/wongchance/JsCollection/master/korok-records-baseline.json';
+  const REMOTE_AT_KEY = 'qf_korok_remote_at_v1';  // 上次成功导入的远程 exportedAt(ms)
+  const FETCH_TIMEOUT = 15000;                    // 网络超时（毫秒）
 
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.prototype.slice.call((root || document).querySelectorAll(sel));
@@ -240,6 +244,16 @@
         transition: opacity .2s, transform .2s !important;
       }
       .qf-toast.qf-show { opacity: 1 !important; transform: translateX(-50%) translateY(0) !important; }
+      .qf-remote { margin-bottom: 10px !important; }
+      .qf-remote-title { display: flex !important; justify-content: space-between !important; gap: 8px !important; font-size: 11px !important; color: #374151 !important; margin-bottom: 4px !important; }
+      .qf-remote-title b { color: #1d4ed8 !important; font-variant-numeric: tabular-nums !important; }
+      .qf-remote-bar { height: 6px !important; background: #e5e7eb !important; border-radius: 99px !important; overflow: hidden !important; }
+      .qf-remote-bar i { display: block !important; height: 100% !important; width: 0 !important; background: linear-gradient(90deg,#60a5fa,#2563eb) !important; transition: width .2s !important; }
+      .qf-remote-bar.qf-err i { background: #dc2626 !important; }
+      .qf-remote-bar.qf-ok i { background: linear-gradient(90deg,#22c55e,#15803d) !important; }
+      .qf-remote-msg { font-size: 10px !important; color: #6b7280 !important; margin-top: 4px !important; word-break: break-all !important; }
+      .qf-btns button:disabled { opacity: .5 !important; cursor: not-allowed !important; }
+      .qf-btns button:last-child { grid-column: 1 / -1 !important; }
     `;
     const style = document.createElement('style');
     style.id = 'qf-style';
@@ -333,6 +347,11 @@
       '<div class="qf-scroll">' +
       '<div class="qf-count"><b id="qf-num">0</b><span>/ <span id="qf-total">900</span> 已找到</span></div>' +
       '<div class="qf-bar"><i id="qf-fill"></i></div>' +
+      '<div class="qf-remote" id="qf-remote" hidden>' +
+      '<div class="qf-remote-title"><span>GitHub 记录检查</span><b id="qf-remote-pct">0%</b></div>' +
+      '<div class="qf-remote-bar" id="qf-remote-bar"><i id="qf-remote-fill"></i></div>' +
+      '<div class="qf-remote-msg" id="qf-remote-msg"></div>' +
+      '</div>' +
       '<div class="qf-note" id="qf-note" hidden></div>' +
       '<div class="qf-regions" id="qf-regions"></div>' +
       '<div class="qf-recent-title">最近找到（含时间）</div>' +
@@ -343,6 +362,7 @@
       '<div class="qf-btns">' +
       '<button id="qf-export" title="下载 JSON 文件">导出记录</button>' +
       '<button id="qf-import" title="从 JSON 文件恢复">导入记录</button>' +
+      '<button id="qf-github" title="从 GitHub 读取 JSON 并检查更新时间">检查 GitHub</button>' +
       '<button id="qf-copy" title="复制 JSON 到剪贴板">复制 JSON</button>' +
       '<button id="qf-sync" title="重新读取网页地图进度">刷新同步</button>' +
       '</div>' +
@@ -362,6 +382,7 @@
     });
     $('#qf-export').addEventListener('click', doExport);
     $('#qf-import').addEventListener('click', function () { $('#qf-file').click(); });
+    $('#qf-github').addEventListener('click', checkGithub);
     $('#qf-copy').addEventListener('click', copyJson);
     $('#qf-sync').addEventListener('click', function () {
       loadSiteFound(); syncAll(); refreshPanel(); toast('已与网页地图同步');
@@ -483,54 +504,187 @@
     }
   }
 
-  function doImport(text) {
+  // 解析各种版本的导出 JSON -> {found: string[], times: object, exportedAt: number}
+  function parsePayload(text) {
     let data;
     try { data = JSON.parse(text); }
-    catch (e) { toast('导入失败：不是有效的 JSON'); return; }
+    catch (e) { return null; }
 
-    let incomingFound = null, incomingTimes = null;
-
+    let found = null, times = null;
     if (Array.isArray(data.siteFound)) {
-      incomingFound = data.siteFound.filter(function (x) { return typeof x === 'string'; });
-      incomingTimes = (data.times && typeof data.times === 'object') ? data.times : {};
+      found = data.siteFound.filter(function (x) { return typeof x === 'string'; });
+      times = (data.times && typeof data.times === 'object' && !Array.isArray(data.times)) ? data.times : {};
     } else if (Array.isArray(data.found)) { // 兼容旧导出
-      incomingFound = data.found.filter(function (x) { return typeof x === 'string'; });
-      incomingTimes = (data.times && typeof data.times === 'object') ? data.times : {};
-    } else if (data.found && typeof data.found === 'object') { // 兼容 v1 脚本导出
-      incomingTimes = {};
+      found = data.found.filter(function (x) { return typeof x === 'string'; });
+      times = (data.times && typeof data.times === 'object' && !Array.isArray(data.times)) ? data.times : {};
+    } else if (data.found && typeof data.found === 'object' && !Array.isArray(data.found)) { // 兼容 v1 脚本导出
+      times = {};
       Object.keys(data.found).forEach(function (k) {
         const row = legacyMap[k];
         const nk = row && row.k ? row.k : k;
-        incomingTimes[nk] = data.found[k];
+        times[nk] = data.found[k];
       });
-      incomingFound = Object.keys(incomingTimes);
+      found = Object.keys(times);
     }
+    if (!found) return null;
 
-    if (!incomingFound) { toast('导入失败：文件里没有找到记录数据'); return; }
+    const at = Date.parse(data.exportedAt);
+    return { found: found, times: times, exportedAt: isFinite(at) ? at : 0 };
+  }
 
-    const merge = window.confirm(
-      '检测到 ' + incomingFound.length + ' 条记录，当前网页有 ' + siteFound.size + ' 条。\n\n' +
-      '【确定】合并到当前记录（导入的时间优先）\n' +
-      '【取消】用导入的记录完全替换当前记录'
-    );
-
+  // 应用导入数据。merge=true 时并集（本地已有时间记录优先），否则覆盖
+  function applyPayload(p, merge, preferLocalTime) {
     if (merge) {
-      incomingFound.forEach(function (k) { siteFound.add(k); });
-      Object.keys(incomingTimes).forEach(function (k) { state.found[k] = incomingTimes[k]; });
+      p.found.forEach(function (k) { siteFound.add(k); });
+      Object.keys(p.times).forEach(function (k) {
+        const local = state.found[k];
+        if (preferLocalTime && local && typeof local.at === 'number' && !(p.times[k] && typeof p.times[k].at === 'number')) return;
+        state.found[k] = p.times[k];
+      });
     } else {
-      siteFound = new Set(incomingFound);
-      state.found = incomingTimes;
+      siteFound = new Set(p.found);
+      state.found = p.times;
     }
     Object.keys(state.found).forEach(function (k) {
       const v = state.found[k];
       if (v && typeof v === 'object' && typeof v.at !== 'number') v.at = Date.now();
     });
-
     saveTimes();
     saveSiteFound();   // 网页地图立即刷新
     syncAll();
     refreshPanel();
-    toast('导入完成：' + incomingFound.length + ' 条（' + (merge ? '合并' : '覆盖') + '）');
+  }
+
+  function doImport(text) {
+    const p = parsePayload(text);
+    if (!p) { toast('导入失败：文件里没有找到记录数据'); return; }
+
+    const merge = window.confirm(
+      '检测到 ' + p.found.length + ' 条记录，当前网页有 ' + siteFound.size + ' 条。\n\n' +
+      '【确定】合并到当前记录（导入的时间优先）\n' +
+      '【取消】用导入的记录完全替换当前记录'
+    );
+
+    applyPayload(p, merge, false);
+    toast('导入完成：' + p.found.length + ' 条（' + (merge ? '合并' : '覆盖') + '）');
+  }
+
+  /* ============ GitHub 远程检查 ============ */
+  function remoteUI(show, pct, msg, kind) {
+    const box = $('#qf-remote');
+    if (!box) return;
+    box.hidden = !show;
+    if (!show) return;
+    const n = Math.max(0, Math.min(100, Math.round(pct || 0)));
+    $('#qf-remote-pct').textContent = n + '%';
+    $('#qf-remote-fill').style.width = n + '%';
+    $('#qf-remote-bar').className = 'qf-remote-bar' + (kind ? ' qf-' + kind : '');
+    $('#qf-remote-msg').textContent = msg || '';
+  }
+
+  // fetch + AbortController 超时；用 ReadableStream 按 content-length 报告真实下载进度
+  function fetchRemote(url, onProgress) {
+    return new Promise(function (resolve, reject) {
+      let done = false;
+      const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        if (ctrl) ctrl.abort();
+        reject(new Error('网络超时（' + (FETCH_TIMEOUT / 1000) + ' 秒），请检查网络或代理后重试'));
+      }, FETCH_TIMEOUT);
+
+      const opts = { cache: 'no-store' };
+      if (ctrl) opts.signal = ctrl.signal;
+
+      fetch(url, opts).then(function (resp) {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status + ' ' + (resp.statusText || ''));
+
+        const total = parseInt(resp.headers.get('content-length'), 10) || 0;
+        if (!resp.body || !resp.body.getReader || !total) {
+          onProgress(0, '已连接，正在读取…');
+          return resp.text().then(function (t) { onProgress(100, '读取完成'); return t; });
+        }
+
+        const reader = resp.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        function pump() {
+          return reader.read().then(function (r) {
+            if (r.done) {
+              const bytes = new Uint8Array(loaded);
+              let off = 0;
+              chunks.forEach(function (c) { bytes.set(c, off); off += c.length; });
+              return new TextDecoder('utf-8').decode(bytes);
+            }
+            chunks.push(r.value);
+            loaded += r.value.length;
+            onProgress(Math.min(99, loaded / total * 100), '下载中 ' + loaded + ' / ' + total + ' 字节');
+            return pump();
+          });
+        }
+        return pump();
+      }).then(function (text) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(text);
+      }).catch(function (e) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        reject(e && e.name === 'AbortError'
+          ? new Error('网络超时（' + (FETCH_TIMEOUT / 1000) + ' 秒），请检查网络或代理后重试')
+          : e);
+      });
+    });
+  }
+
+  function loadRemoteAt() {
+    try { return parseInt(localStorage.getItem(REMOTE_AT_KEY) || '0', 10) || 0; }
+    catch (e) { return 0; }
+  }
+  function saveRemoteAt(ts) {
+    try { localStorage.setItem(REMOTE_AT_KEY, String(ts)); } catch (e) { /* 忽略 */ }
+  }
+
+  function checkGithub() {
+    if (!$('#qf-github') || $('#qf-github').disabled) return;
+    const btn = $('#qf-github');
+    btn.disabled = true;
+    remoteUI(true, 2, '正在连接 GitHub…');
+
+    // 加时间戳参数绕开 CDN / 浏览器缓存
+    const url = REMOTE_JSON_URL + (REMOTE_JSON_URL.indexOf('?') >= 0 ? '&' : '?') + '_t=' + Date.now();
+
+    fetchRemote(url, function (pct, msg) { remoteUI(true, pct, msg); }).then(function (text) {
+      remoteUI(true, 100, '解析记录…');
+      const p = parsePayload(text);
+      if (!p) throw new Error('GitHub 上的 JSON 里没有找到记录数据');
+
+      const last = loadRemoteAt();
+      if (!p.exportedAt) throw new Error('GitHub 上的 JSON 缺少 exportedAt 时间戳');
+      if (p.exportedAt <= last && last > 0) {
+        remoteUI(true, 100, '本地已是最新（远程 ' + fmtTime(p.exportedAt) + '，不超过上次导入 ' + fmtTime(last) + '）', 'ok');
+        toast('已是最新，无需导入');
+        btn.disabled = false;
+        setTimeout(function () { remoteUI(false); }, 6000);
+        return;
+      }
+
+      // 有更新：并集合并，本地已有的时间记录优先，远程新增的补进来
+      applyPayload(p, true, true);
+      saveRemoteAt(p.exportedAt);
+      remoteUI(true, 100, '已导入远程 ' + p.found.length + ' 条 · 导出于 ' + fmtTime(p.exportedAt), 'ok');
+      toast('已从 GitHub 导入 ' + p.found.length + ' 条记录');
+      btn.disabled = false;
+      setTimeout(function () { remoteUI(false); }, 8000);
+    }).catch(function (e) {
+      const msg = (e && e.message) ? e.message : String(e);
+      remoteUI(true, 100, '检查失败：' + msg, 'err');
+      toast('GitHub 检查失败：' + msg);
+      btn.disabled = false;
+    });
   }
 
   function doClear() {
