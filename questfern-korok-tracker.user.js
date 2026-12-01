@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         QuestFern 呀哈哈收集记录器
 // @namespace    https://questfern.com/
-// @version      2.1.2
-// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间；导出/导入本地 JSON，另可从 GitHub 检查更新后合并。
+// @version      2.1.3
+// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间；导出/导入本地 JSON，另可从 GitHub 按条数兜底合并更新。
 // @author       WorkBuddy
 // @match        https://questfern.com/*/totk/guides/korok-seeds/*
 // @match        https://questfern.com/totk/guides/korok-seeds/*
@@ -640,10 +640,6 @@
     });
   }
 
-  function loadRemoteAt() {
-    try { return parseInt(localStorage.getItem(REMOTE_AT_KEY) || '0', 10) || 0; }
-    catch (e) { return 0; }
-  }
   function saveRemoteAt(ts) {
     try { localStorage.setItem(REMOTE_AT_KEY, String(ts)); } catch (e) { /* 忽略 */ }
   }
@@ -662,21 +658,24 @@
       const p = parsePayload(text);
       if (!p) throw new Error('GitHub 上的 JSON 里没有找到记录数据');
 
-      const last = loadRemoteAt();
-      if (!p.exportedAt) throw new Error('GitHub 上的 JSON 缺少 exportedAt 时间戳');
-      if (p.exportedAt <= last && last > 0) {
-        remoteUI(true, 100, '本地已是最新（远程 ' + fmtTime(p.exportedAt) + '，不超过上次导入 ' + fmtTime(last) + '）', 'ok');
+      // 条数兜底：只看本地缺少几条，不看时间戳。
+      // 时间戳仅用于展示；即使 JSON 没有 exportedAt 也能正常合并。
+      const missing = p.found.filter(function (k) { return !siteFound.has(k); }).length;
+      const when = p.exportedAt ? fmtTime(p.exportedAt) : '时间未知';
+
+      if (missing === 0) {
+        remoteUI(true, 100, '本地已包含远程全部 ' + p.found.length + ' 条（' + when + '）', 'ok');
         toast('已是最新，无需导入');
         btn.disabled = false;
         setTimeout(function () { remoteUI(false); }, 6000);
         return;
       }
 
-      // 有更新：并集合并，本地已有的时间记录优先，远程新增的补进来
+      // 有缺漏：并集合并，本地已有的时间记录优先，远程新增的补进来
       applyPayload(p, true, true);
-      saveRemoteAt(p.exportedAt);
-      remoteUI(true, 100, '已导入远程 ' + p.found.length + ' 条 · 导出于 ' + fmtTime(p.exportedAt), 'ok');
-      toast('已从 GitHub 导入 ' + p.found.length + ' 条记录');
+      if (p.exportedAt) saveRemoteAt(p.exportedAt);
+      remoteUI(true, 100, '已导入远程 ' + p.found.length + ' 条（新增 ' + missing + ' 条）· ' + when, 'ok');
+      toast('已从 GitHub 导入 ' + p.found.length + ' 条（新增 ' + missing + ' 条）');
       btn.disabled = false;
       setTimeout(function () { remoteUI(false); }, 8000);
     }).catch(function (e) {
