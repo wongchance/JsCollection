@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         QuestFern 呀哈哈收集记录器
 // @namespace    https://questfern.com/
-// @version      2.0.1
+// @version      2.0.2
 // @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间，支持导出/导入 JSON 跨设备迁移。
 // @author       WorkBuddy
 // @match        https://questfern.com/*/totk/guides/korok-seeds/*
 // @match        https://questfern.com/totk/guides/korok-seeds/*
 // @grant        none
 // @run-at       document-idle
+// @updateURL     https://raw.githubusercontent.com/wongchance/JsCollection/master/questfern-korok-tracker.user.js
+// @downloadURL   https://raw.githubusercontent.com/wongchance/JsCollection/master/questfern-korok-tracker.user.js
 // ==/UserScript==
 
 (function () {
