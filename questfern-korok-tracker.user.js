@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         QuestFern 呀哈哈收集记录器
 // @namespace    https://questfern.com/
-// @version      2.1.1
-// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间；导出到本地 JSON，导入从 GitHub 检查更新后合并。
+// @version      2.1.2
+// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间；导出/导入本地 JSON，另可从 GitHub 检查更新后合并。
 // @author       WorkBuddy
 // @match        https://questfern.com/*/totk/guides/korok-seeds/*
 // @match        https://questfern.com/totk/guides/korok-seeds/*
@@ -361,11 +361,13 @@
       '<div class="qf-actions">' +
       '<div class="qf-btns">' +
       '<button id="qf-export" title="下载 JSON 文件">导出记录</button>' +
-      '<button id="qf-import" title="从 GitHub 检查更新并合并导入">导入记录（GitHub）</button>' +
+      '<button id="qf-import" title="从本地 JSON 文件恢复">导入记录</button>' +
+      '<button id="qf-github" title="从 GitHub 检查更新并合并导入">GitHub 更新</button>' +
       '<button id="qf-copy" title="复制 JSON 到剪贴板">复制 JSON</button>' +
       '<button id="qf-sync" title="重新读取网页地图进度">刷新同步</button>' +
       '</div>' +
       '<button class="qf-clear" id="qf-clear">清空全部记录</button>' +
+      '<input type="file" id="qf-file" accept="application/json,.json" hidden>' +
       '</div>';
     document.body.appendChild(panel);
 
@@ -379,12 +381,21 @@
       $('.qf-min', panel).textContent = folded ? '+' : '−';
     });
     $('#qf-export').addEventListener('click', doExport);
-    $('#qf-import').addEventListener('click', checkGithub);
+    $('#qf-import').addEventListener('click', function () { $('#qf-file').click(); });
+    $('#qf-github').addEventListener('click', checkGithub);
     $('#qf-copy').addEventListener('click', copyJson);
     $('#qf-sync').addEventListener('click', function () {
       loadSiteFound(); syncAll(); refreshPanel(); toast('已与网页地图同步');
     });
     $('#qf-clear').addEventListener('click', doClear);
+    $('#qf-file').addEventListener('change', function (e) {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = function () { doImport(String(reader.result)); };
+      reader.readAsText(f, 'utf-8');
+      e.target.value = '';
+    });
   }
 
   function refreshPanel() {
@@ -544,6 +555,20 @@
     refreshPanel();
   }
 
+  function doImport(text) {
+    const p = parsePayload(text);
+    if (!p) { toast('导入失败：文件里没有找到记录数据'); return; }
+
+    const merge = window.confirm(
+      '检测到 ' + p.found.length + ' 条记录，当前网页有 ' + siteFound.size + ' 条。\n\n' +
+      '【确定】合并到当前记录（导入的时间优先）\n' +
+      '【取消】用导入的记录完全替换当前记录'
+    );
+
+    applyPayload(p, merge, false);
+    toast('导入完成：' + p.found.length + ' 条（' + (merge ? '合并' : '覆盖') + '）');
+  }
+
   /* ============ GitHub 远程检查 ============ */
   function remoteUI(show, pct, msg, kind) {
     const box = $('#qf-remote');
@@ -624,8 +649,8 @@
   }
 
   function checkGithub() {
-    if (!$('#qf-import') || $('#qf-import').disabled) return;
-    const btn = $('#qf-import');
+    if (!$('#qf-github') || $('#qf-github').disabled) return;
+    const btn = $('#qf-github');
     btn.disabled = true;
     remoteUI(true, 2, '正在连接 GitHub…');
 
