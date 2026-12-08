@@ -1,7 +1,7 @@
 {
   "app": "qf-korok-tracker",
   "version": 2,
-  "exportedAt": "2026-12-08T13:32:44.900Z",
+  "exportedAt": "2026-12-08T14:47:21.444Z",
   "siteKey": "questfern-places:totk-koroks",
   "siteFound": [
     "0x91f903d96f9117bc",
@@ -667,7 +667,12 @@
     "0xaddec8dbaf6b1da8",
     "0xdcc0703c889fd11f",
     "0xfa58fd2dbccccfba",
-    "0x6bafbf68f0ad9be0"
+    "0x6bafbf68f0ad9be0",
+    "0x0f69cec7b5105a3f",
+    "0x6b8315ce1e0e7e2d",
+    "0xc1ba15fcd1a97eb7",
+    "0xb6a2b07b68defe19",
+    "0xd0f485ba5905f0ea"
   ],
   "times": {}
 }
