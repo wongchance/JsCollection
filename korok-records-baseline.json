@@ -1,7 +1,7 @@
 {
   "app": "qf-korok-tracker",
   "version": 2,
-  "exportedAt": "2026-12-09T15:08:09.285Z",
+  "exportedAt": "2026-12-10T04:59:17.948Z",
   "siteKey": "questfern-places:totk-koroks",
   "siteFound": [
     "0x91f903d96f9117bc",
@@ -699,7 +699,32 @@
     "0x3d5a44867ec81ca0",
     "0x69f73203ae5fb9ef",
     "0xe6c0f12c27dc1b77",
-    "0x93d0146a37ecf89c"
+    "0x93d0146a37ecf89c",
+    "0x176baf3c2a560bd8",
+    "0x09ac707275ca277c",
+    "0x3bb39af996d52082",
+    "0x1b1937e9b655414c",
+    "0x7978c713cc884f7b",
+    "0x0ec371efc2b3740b",
+    "0xa99b172d5ff5ab47",
+    "0x2d0c418488b3138a",
+    "0xd805e7c1a14a486d",
+    "0x85b81002d66f62ba",
+    "0x7dcb4ecb6c562381",
+    "0xfc817200d5d513ae",
+    "0xdb45f15031ccb253",
+    "0x8b02e554bcc8847d",
+    "0x5c78e1a8ff5d6583",
+    "0xf8a19470c0d4f55e",
+    "0x0a1d391869c86d8d",
+    "0x5471ca07565b90d0",
+    "0x9108afb5e84a244a",
+    "0xe38d13c11b633d84",
+    "0x56574225c85e97fe",
+    "0xd1befa7b75d0d2e2",
+    "0xd3cfececffff5261",
+    "0xe5fbe6e01d5c843b",
+    "0xdcdd108205217c6a"
   ],
   "times": {}
 }
