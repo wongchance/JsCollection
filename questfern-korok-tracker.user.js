@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         QuestFern 呀哈哈收集记录器（王国之泪 / 旷野之息）
+// @name         QuestFern 呀哈哈收集记录器
 // @namespace    https://questfern.com/
-// @version      2.2.0
+// @version      2.2.1
 // @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间；支持王国之泪与旷野之息两套站点，导出/导入本地 JSON，另可从 GitHub 按条数兜底合并更新。
 // @author       WorkBuddy
 // @match        https://questfern.com/*/totk/guides/korok-seeds/*
