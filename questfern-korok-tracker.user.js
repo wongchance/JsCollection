@@ -1,11 +1,13 @@
 // ==UserScript==
-// @name         QuestFern 呀哈哈收集记录器
+// @name         QuestFern 呀哈哈收集记录器（王国之泪 / 旷野之息）
 // @namespace    https://questfern.com/
-// @version      2.1.3
-// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间；导出/导入本地 JSON，另可从 GitHub 按条数兜底合并更新。
+// @version      2.2.0
+// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间；支持王国之泪与旷野之息两套站点，导出/导入本地 JSON，另可从 GitHub 按条数兜底合并更新。
 // @author       WorkBuddy
 // @match        https://questfern.com/*/totk/guides/korok-seeds/*
 // @match        https://questfern.com/totk/guides/korok-seeds/*
+// @match        https://questfern.com/*/botw/guides/korok-seeds/*
+// @match        https://questfern.com/botw/guides/korok-seeds/*
 // @grant        none
 // @run-at       document-idle
 // @updateURL     https://raw.githubusercontent.com/wongchance/JsCollection/master/questfern-korok-tracker.user.js
@@ -16,16 +18,31 @@
   'use strict';
 
   /* ============ 配置 ============ */
-  const TIME_KEY = 'qf_korok_tracker_v1';        // 本脚本：只存"找到时间"
-  const DEFAULT_SITE_KEY = 'questfern-places:totk-koroks'; // 网页地图的进度 key
   const CHANGE_EVENT = 'place-map-change';        // 网页地图监听的自定义事件
   const APP = 'qf-korok-tracker';
   const VERSION = 2;
   const MAX_RECENT = 8;
-  // 远程记录：与脚本同目录的 korok-records-baseline.json（GitHub raw）
-  const REMOTE_JSON_URL = 'https://raw.githubusercontent.com/wongchance/JsCollection/master/korok-records-baseline.json';
-  const REMOTE_AT_KEY = 'qf_korok_remote_at_v1';  // 上次成功导入的远程 exportedAt(ms)
   const FETCH_TIMEOUT = 15000;                    // 网络超时（毫秒）
+
+  // 两套站点各用一套本地键与远程基线，互不混淆
+  const GAMES = {
+    totk: {
+      label: '王国之泪',
+      timeKey: 'qf_korok_tracker_v1',             // 本脚本：只存"找到时间"（沿用旧键，保留已有记录）
+      remoteAtKey: 'qf_korok_remote_at_v1',       // 上次成功导入的远程 exportedAt(ms)
+      remoteUrl: 'https://raw.githubusercontent.com/wongchance/JsCollection/master/korok-records-baseline.json',
+      exportPrefix: 'korok-records-',
+      defaultSiteKey: 'questfern-places:totk-koroks' // 网页地图的进度 key
+    },
+    botw: {
+      label: '旷野之息',
+      timeKey: 'qf_korok_tracker_botw_v1',
+      remoteAtKey: 'qf_korok_remote_at_botw_v1',
+      remoteUrl: 'https://raw.githubusercontent.com/wongchance/JsCollection/master/botw-korok-records-baseline.json',
+      exportPrefix: 'botw-korok-records-',
+      defaultSiteKey: 'questfern-places:botw-koroks'
+    }
+  };
 
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.prototype.slice.call((root || document).querySelectorAll(sel));
@@ -50,10 +67,24 @@
     });
   }
 
+  // 按网址判断游戏；网址看不出来时退回按页面配置里的 storageKey 判断
+  function detectGame() {
+    const path = (location && location.pathname) || '';
+    if (/\/botw(\/|$)/.test(path)) return 'botw';
+    if (/\/totk(\/|$)/.test(path)) return 'totk';
+    const cfg = readConfig();
+    const sk = (cfg && cfg.storageKey) || '';
+    if (/botw/i.test(sk)) return 'botw';
+    if (/totk/i.test(sk)) return 'totk';
+    return 'totk';
+  }
+  const GAME = detectGame();
+  const CFG = GAMES[GAME];
+
   /* ============ 两份数据 ============ */
   // 1) 网页地图的进度：localStorage[siteKey] = ["0x...", ...]（string[]）
-  // 2) 本脚本的时间：  localStorage[TIME_KEY] = {version, updatedAt, found:{k:{at,region,puzzle,coord}}}
-  let siteKey = DEFAULT_SITE_KEY;
+  // 2) 本脚本的时间：  localStorage[CFG.timeKey] = {version, updatedAt, found:{k:{at,region,puzzle,coord}}}
+  let siteKey = CFG.defaultSiteKey;
   let siteFound = new Set();
   let state = loadTimes();
   const rows = [];
@@ -61,7 +92,7 @@
 
   function loadTimes() {
     try {
-      const raw = localStorage.getItem(TIME_KEY);
+      const raw = localStorage.getItem(CFG.timeKey);
       if (!raw) return { version: VERSION, updatedAt: 0, found: {} };
       const o = JSON.parse(raw);
       if (!o || typeof o.found !== 'object' || Array.isArray(o.found)) {
@@ -82,7 +113,7 @@
 
   function saveTimes() {
     state.updatedAt = Date.now();
-    try { localStorage.setItem(TIME_KEY, JSON.stringify(state)); }
+    try { localStorage.setItem(CFG.timeKey, JSON.stringify(state)); }
     catch (e) { alert('保存时间数据失败：' + e.message); }
   }
 
@@ -136,7 +167,9 @@
     tables.forEach(function (tbl, ri) {
       let h = tbl.closest('.place-table');
       while (h && h.tagName !== 'H3') h = h.previousElementSibling;
-      const region = h ? h.textContent.trim() : '地区' + (ri + 1);
+      const headingRegion = h
+        ? h.textContent.trim().replace(/\s*[（(]\s*\d+\s*[)）]\s*$/, '')
+        : '地区' + (ri + 1);
 
       $$('tbody tr', tbl).forEach(function (tr) {
         const tds = $$('td', tr);
@@ -145,6 +178,8 @@
         if (!isFinite(no)) return;
 
         const puzzle = tds[1].textContent.trim();
+        // 地区优先取「地区」列（tds[3]），两套站点列序一致：# / 谜题 / 最近的地标 / 地区 / 位置
+        const region = (tds[3] && tds[3].textContent.trim()) || headingRegion;
         const loc = $('a.locate', tr);
         let k = null, coord = '';
         if (loc) {
@@ -342,7 +377,7 @@
       'font:13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif!important;margin:0!important;padding:0!important;');
     panel.innerHTML =
       '<div class="qf-head">' +
-      '<span class="qf-title">呀哈哈收集记录</span>' +
+      '<span class="qf-title">呀哈哈收集记录 · ' + CFG.label + '</span>' +
       '<button class="qf-min" title="折叠 / 展开">−</button></div>' +
       '<div class="qf-scroll">' +
       '<div class="qf-count"><b id="qf-num">0</b><span>/ <span id="qf-total">900</span> 已找到</span></div>' +
@@ -461,6 +496,7 @@
   function buildPayload() {
     return {
       app: APP,
+      game: GAME,
       version: VERSION,
       exportedAt: new Date().toISOString(),
       siteKey: siteKey,
@@ -475,7 +511,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'korok-records-' + stamp() + '.json';
+    a.download = CFG.exportPrefix + stamp() + '.json';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -505,10 +541,15 @@
   }
 
   // 解析各种版本的导出 JSON -> {found: string[], times: object, exportedAt: number}
+  // 站点标识不匹配时返回 {mismatch: 远程 siteKey}
   function parsePayload(text) {
     let data;
     try { data = JSON.parse(text); }
     catch (e) { return null; }
+
+    if (data && typeof data === 'object' && data.siteKey && siteKey && data.siteKey !== siteKey) {
+      return { mismatch: String(data.siteKey) };
+    }
 
     let found = null, times = null;
     if (Array.isArray(data.siteFound)) {
@@ -557,6 +598,10 @@
 
   function doImport(text) {
     const p = parsePayload(text);
+    if (p && p.mismatch) {
+      toast('导入失败：这是另一套站点的记录（' + p.mismatch + '），当前页面是' + CFG.label);
+      return;
+    }
     if (!p) { toast('导入失败：文件里没有找到记录数据'); return; }
 
     const merge = window.confirm(
@@ -641,7 +686,7 @@
   }
 
   function saveRemoteAt(ts) {
-    try { localStorage.setItem(REMOTE_AT_KEY, String(ts)); } catch (e) { /* 忽略 */ }
+    try { localStorage.setItem(CFG.remoteAtKey, String(ts)); } catch (e) { /* 忽略 */ }
   }
 
   function checkGithub() {
@@ -651,11 +696,12 @@
     remoteUI(true, 2, '正在连接 GitHub…');
 
     // 加时间戳参数绕开 CDN / 浏览器缓存
-    const url = REMOTE_JSON_URL + (REMOTE_JSON_URL.indexOf('?') >= 0 ? '&' : '?') + '_t=' + Date.now();
+    const url = CFG.remoteUrl + (CFG.remoteUrl.indexOf('?') >= 0 ? '&' : '?') + '_t=' + Date.now();
 
     fetchRemote(url, function (pct, msg) { remoteUI(true, pct, msg); }).then(function (text) {
       remoteUI(true, 100, '解析记录…');
       const p = parsePayload(text);
+      if (p && p.mismatch) throw new Error('远程 JSON 属于另一套站点（' + p.mismatch + '）');
       if (!p) throw new Error('GitHub 上的 JSON 里没有找到记录数据');
 
       // 条数兜底：只看本地缺少几条，不看时间戳。
@@ -679,7 +725,8 @@
       btn.disabled = false;
       setTimeout(function () { remoteUI(false); }, 8000);
     }).catch(function (e) {
-      const msg = (e && e.message) ? e.message : String(e);
+      let msg = (e && e.message) ? e.message : String(e);
+      if (/^HTTP 404\b/.test(msg)) msg = '远程尚无' + CFG.label + '基线文件（404），请先导出记录并上传';
       remoteUI(true, 100, '检查失败：' + msg, 'err');
       toast('GitHub 检查失败：' + msg);
       btn.disabled = false;
