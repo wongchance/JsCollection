@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         QuestFern 呀哈哈收集记录器
 // @namespace    https://questfern.com/
-// @version      2.2.1
-// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间；支持王国之泪与旷野之息两套站点，导出/导入本地 JSON，另可从 GitHub 按条数兜底合并更新。
+// @version      2.2.2
+// @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间（原有标记自动补记同步时间）；支持王国之泪与旷野之息两套站点，导出/导入本地 JSON，另可从 GitHub 按条数与时间合并更新。
 // @author       WorkBuddy
 // @match        https://questfern.com/*/totk/guides/korok-seeds/*
 // @match        https://questfern.com/totk/guides/korok-seeds/*
@@ -89,6 +89,7 @@
   let state = loadTimes();
   const rows = [];
   const legacyMap = {}; // 旧版 key "地区序号-行号" -> 本行
+  const rowByK = {};    // k -> 本行（补记时间时取地区/谜题/坐标）
 
   function loadTimes() {
     try {
@@ -115,6 +116,27 @@
     state.updatedAt = Date.now();
     try { localStorage.setItem(CFG.timeKey, JSON.stringify(state)); }
     catch (e) { alert('保存时间数据失败：' + e.message); }
+  }
+
+  // 给网页地图已有、但本脚本没有时间记录的标记补记时间。
+  // est:true 表示按脚本首次同步时间补记，并非真实找到时间；用户取消后重新勾选会被真实时间覆盖。
+  function backfillTimes() {
+    let filled = 0;
+    const now = Date.now();
+    siteFound.forEach(function (k) {
+      const rec = state.found[k];
+      if (rec && typeof rec.at === 'number') return;
+      const row = rowByK[k];
+      state.found[k] = {
+        at: now,
+        est: true,
+        region: (rec && rec.region) || (row && row.region) || '',
+        puzzle: (rec && rec.puzzle) || (row && row.puzzle) || '',
+        coord: (rec && rec.coord) || (row && row.coord) || ''
+      };
+      filled++;
+    });
+    return filled;
   }
 
   function loadSiteFound() {
@@ -202,6 +224,7 @@
         };
         rows.push(row);
         legacyMap[row.key] = row;
+        if (!rowByK[k]) rowByK[k] = row;
       });
     });
   }
@@ -334,8 +357,16 @@
     r.btn.classList.toggle('qf-on', on);
     if (on) {
       const hasTime = rec && typeof rec.at === 'number';
-      r.timeEl.textContent = hasTime ? ('找到 ' + fmtShort(rec.at)) : '已找到';
-      r.timeEl.title = hasTime ? ('找到时间：' + fmtTime(rec.at)) : '网页地图已标记，无时间记录';
+      if (hasTime && rec.est) {
+        r.timeEl.textContent = '补记 ' + fmtShort(rec.at);
+        r.timeEl.title = '原有标记无原始时间，按脚本首次同步时间补记：' + fmtTime(rec.at) + '；点行取消再勾选可改写为真实时间';
+      } else if (hasTime) {
+        r.timeEl.textContent = '找到 ' + fmtShort(rec.at);
+        r.timeEl.title = '找到时间：' + fmtTime(rec.at);
+      } else {
+        r.timeEl.textContent = '已找到';
+        r.timeEl.title = '无时间记录';
+      }
       r.btn.title = '已找到（点击取消）';
     } else {
       r.timeEl.textContent = '';
@@ -420,7 +451,8 @@
     $('#qf-github').addEventListener('click', checkGithub);
     $('#qf-copy').addEventListener('click', copyJson);
     $('#qf-sync').addEventListener('click', function () {
-      loadSiteFound(); syncAll(); refreshPanel(); toast('已与网页地图同步');
+      reloadSite();
+      toast('已与网页地图同步');
     });
     $('#qf-clear').addEventListener('click', doClear);
     $('#qf-file').addEventListener('change', function (e) {
@@ -452,14 +484,14 @@
       return '<div class="qf-region"><span>' + escapeHtml(name) + '</span><b>' + o.got + '/' + o.all + '</b></div>';
     }).join('');
 
-    // 没有时间记录的条数（网页地图原有标记）
-    const noTime = Array.from(siteFound).filter(function (k) {
+    // 补记时间的条数（网页地图原有标记，无真实找到时间）
+    const estCount = Array.from(siteFound).filter(function (k) {
       const rec = state.found[k];
-      return !(rec && typeof rec.at === 'number');
+      return rec && typeof rec.at === 'number' && rec.est;
     }).length;
     const note = $('#qf-note');
-    if (noTime > 0) {
-      note.textContent = noTime + ' 条是网页地图原有标记，没有时间；导出前可点表格行取消再重新勾选来补时间。';
+    if (estCount > 0) {
+      note.textContent = estCount + ' 条为补记时间（原有标记无原始时间，按首次同步时间记录；点该行取消再勾选可改写为真实时间）。';
       note.hidden = false;
     } else {
       note.hidden = true;
@@ -467,14 +499,15 @@
 
     const list = Object.keys(state.found).map(function (k) {
       const v = state.found[k];
-      return { k: k, at: v && v.at, region: v && v.region, puzzle: v && v.puzzle };
+      return { k: k, at: v && v.at, est: !!(v && v.est), region: v && v.region, puzzle: v && v.puzzle };
     }).filter(function (v) {
       return typeof v.at === 'number' && isFinite(v.at) && siteFound.has(v.k);
     }).sort(function (a, b) { return b.at - a.at; }).slice(0, MAX_RECENT);
 
     $('#qf-recent').innerHTML = list.length
       ? list.map(function (v) {
-          return '<div class="qf-rec"><time>' + fmtShort(v.at) + '</time><span>' +
+          return '<div class="qf-rec"><time title="' + (v.est ? '补记时间（非真实找到时间）' : '找到时间') + '">' +
+            (v.est ? '补 ' : '') + fmtShort(v.at) + '</time><span>' +
             escapeHtml(v.region || '') + ' · ' + escapeHtml(v.puzzle || '') + '</span></div>';
         }).join('')
       : '<div class="qf-empty">还没有带时间的记录，点击页面上的方框开始标记</div>';
@@ -573,23 +606,29 @@
     return { found: found, times: times, exportedAt: isFinite(at) ? at : 0 };
   }
 
-  // 应用导入数据。merge=true 时并集（本地已有时间记录优先），否则覆盖
+  // 应用导入数据。merge=true 时并集（真实时间优先于补记时间，同级时本地优先），否则覆盖
   function applyPayload(p, merge, preferLocalTime) {
     if (merge) {
       p.found.forEach(function (k) { siteFound.add(k); });
       Object.keys(p.times).forEach(function (k) {
-        const local = state.found[k];
-        if (preferLocalTime && local && typeof local.at === 'number' && !(p.times[k] && typeof p.times[k].at === 'number')) return;
-        state.found[k] = p.times[k];
+        if (!siteFound.has(k)) return;
+        const rt = p.times[k];
+        if (!rt || typeof rt.at !== 'number') return;
+        const lt = state.found[k];
+        if (!lt || typeof lt.at !== 'number') { state.found[k] = rt; return; }
+        if (lt.est && !rt.est) { state.found[k] = rt; return; } // 真实时间优先于补记
+        if (!lt.est && rt.est) return;                          // 本地已是真实时间
+        if (!preferLocalTime) state.found[k] = rt;              // 同级别：合并时本地优先
       });
     } else {
       siteFound = new Set(p.found);
-      state.found = p.times;
+      state.found = {};
+      Object.keys(p.times).forEach(function (k) {
+        const rt = p.times[k];
+        if (rt && typeof rt.at === 'number') state.found[k] = rt;
+      });
     }
-    Object.keys(state.found).forEach(function (k) {
-      const v = state.found[k];
-      if (v && typeof v === 'object' && typeof v.at !== 'number') v.at = Date.now();
-    });
+    backfillTimes(); // 合并/导入进来的标记若仍无时间，按当前同步时间补记
     saveTimes();
     saveSiteFound();   // 网页地图立即刷新
     syncAll();
@@ -704,12 +743,18 @@
       if (p && p.mismatch) throw new Error('远程 JSON 属于另一套站点（' + p.mismatch + '）');
       if (!p) throw new Error('GitHub 上的 JSON 里没有找到记录数据');
 
-      // 条数兜底：只看本地缺少几条，不看时间戳。
-      // 时间戳仅用于展示；即使 JSON 没有 exportedAt 也能正常合并。
-      const missing = p.found.filter(function (k) { return !siteFound.has(k); }).length;
+      // 条数兜底 + 时间合并：缺的 k 要补，已有 k 若远程有更好的时间（本地补记、远程真实）也要补
+      let newKeys = 0, betterTimes = 0;
+      p.found.forEach(function (k) {
+        if (!siteFound.has(k)) { newKeys++; return; }
+        const rt = p.times && p.times[k], lt = state.found[k];
+        if (rt && typeof rt.at === 'number' &&
+            (!lt || typeof lt.at !== 'number' || (lt.est && !rt.est))) betterTimes++;
+      });
+      const updates = newKeys + betterTimes;
       const when = p.exportedAt ? fmtTime(p.exportedAt) : '时间未知';
 
-      if (missing === 0) {
+      if (updates === 0) {
         remoteUI(true, 100, '本地已包含远程全部 ' + p.found.length + ' 条（' + when + '）', 'ok');
         toast('已是最新，无需导入');
         btn.disabled = false;
@@ -717,11 +762,14 @@
         return;
       }
 
-      // 有缺漏：并集合并，本地已有的时间记录优先，远程新增的补进来
+      // 有缺漏或更好的时间：并集合并，真实时间优先，远程新增的补进来
       applyPayload(p, true, true);
       if (p.exportedAt) saveRemoteAt(p.exportedAt);
-      remoteUI(true, 100, '已导入远程 ' + p.found.length + ' 条（新增 ' + missing + ' 条）· ' + when, 'ok');
-      toast('已从 GitHub 导入 ' + p.found.length + ' 条（新增 ' + missing + ' 条）');
+      const detail = [];
+      if (newKeys > 0) detail.push('新增 ' + newKeys + ' 条');
+      if (betterTimes > 0) detail.push('补时间 ' + betterTimes + ' 条');
+      remoteUI(true, 100, '已导入远程 ' + p.found.length + ' 条（' + detail.join('，') + '）· ' + when, 'ok');
+      toast('已从 GitHub 导入 ' + p.found.length + ' 条（' + detail.join('，') + '）');
       btn.disabled = false;
       setTimeout(function () { remoteUI(false); }, 8000);
     }).catch(function (e) {
@@ -745,17 +793,20 @@
   }
 
   /* ============ 监听网页地图自己的改动 ============ */
+  function reloadSite() {
+    loadSiteFound();
+    if (backfillTimes() > 0) saveTimes();
+    syncAll();
+    refreshPanel();
+  }
+
   function watchSite() {
     window.addEventListener('storage', function (e) {
-      if (e.key === siteKey || e.key === null) {
-        loadSiteFound(); syncAll(); refreshPanel();
-      }
+      if (e.key === siteKey || e.key === null) reloadSite();
     });
     window.addEventListener(CHANGE_EVENT, function (e) {
       const d = e && e.detail;
-      if (d && d.key === siteKey && d.from !== null) {
-        loadSiteFound(); syncAll(); refreshPanel();
-      }
+      if (d && d.key === siteKey && d.from !== null) reloadSite();
     });
   }
 
@@ -774,6 +825,9 @@
       if (!siteFound.has(k) && validK.has(k)) { siteFound.add(k); migrated++; }
     });
     if (migrated > 0) saveSiteFound();
+
+    // 网页地图原有的标记没有时间，按本次同步时间补记（est），保证导出 JSON 每条都有时间
+    if (backfillTimes() > 0) saveTimes();
 
     injectCSS();
     decorateRows();
