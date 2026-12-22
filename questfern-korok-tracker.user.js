@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         QuestFern 呀哈哈收集记录器
 // @namespace    https://questfern.com/
-// @version      2.2.2
+// @version      2.2.3
 // @description  与 QuestFern 网页地图共用同一份进度数据，给克洛格记录找到时间（原有标记自动补记同步时间）；支持王国之泪与旷野之息两套站点，导出/导入本地 JSON，另可从 GitHub 按条数与时间合并更新。
 // @author       WorkBuddy
 // @match        https://questfern.com/*/totk/guides/korok-seeds/*
@@ -429,8 +429,6 @@
       '<button id="qf-export" title="下载 JSON 文件">导出记录</button>' +
       '<button id="qf-import" title="从本地 JSON 文件恢复">导入记录</button>' +
       '<button id="qf-github" title="从 GitHub 检查更新并合并导入">GitHub 更新</button>' +
-      '<button id="qf-copy" title="复制 JSON 到剪贴板">复制 JSON</button>' +
-      '<button id="qf-sync" title="重新读取网页地图进度">刷新同步</button>' +
       '</div>' +
       '<button class="qf-clear" id="qf-clear">清空全部记录</button>' +
       '<input type="file" id="qf-file" accept="application/json,.json" hidden>' +
@@ -449,11 +447,6 @@
     $('#qf-export').addEventListener('click', doExport);
     $('#qf-import').addEventListener('click', function () { $('#qf-file').click(); });
     $('#qf-github').addEventListener('click', checkGithub);
-    $('#qf-copy').addEventListener('click', copyJson);
-    $('#qf-sync').addEventListener('click', function () {
-      reloadSite();
-      toast('已与网页地图同步');
-    });
     $('#qf-clear').addEventListener('click', doClear);
     $('#qf-file').addEventListener('change', function (e) {
       const f = e.target.files && e.target.files[0];
@@ -550,27 +543,6 @@
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
     toast('已导出 ' + payload.siteFound.length + ' 条记录 · ' + fmtTime(Date.now()));
-  }
-
-  function copyJson() {
-    const payload = buildPayload();
-    const text = JSON.stringify(payload);
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () {
-        toast('已复制 ' + payload.siteFound.length + ' 条记录');
-      }).catch(fallback);
-    } else { fallback(); }
-    function fallback() {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); toast('已复制 JSON 到剪贴板'); }
-      catch (e) { toast('复制失败，请改用「导出记录」'); }
-      ta.remove();
-    }
   }
 
   // 解析各种版本的导出 JSON -> {found: string[], times: object, exportedAt: number}
@@ -795,7 +767,14 @@
   /* ============ 监听网页地图自己的改动 ============ */
   function reloadSite() {
     loadSiteFound();
-    if (backfillTimes() > 0) saveTimes();
+    // 外部取消勾选或另一标签页清空后，清掉 times 里已不在网页进度中的孤儿记录，
+    // 避免导出 JSON 带上已不存在的 k
+    let removed = 0;
+    Object.keys(state.found).forEach(function (k) {
+      if (!siteFound.has(k)) { delete state.found[k]; removed++; }
+    });
+    const filled = backfillTimes();
+    if (filled > 0 || removed > 0) saveTimes();
     syncAll();
     refreshPanel();
   }
